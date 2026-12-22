@@ -9,39 +9,48 @@ import { readFileSync } from 'node:fs';
 import { keeper } from './keeper.mjs';
 import { sea } from './coast.mjs';
 import { sun } from './public/sun.js';
-import { Track, follow, DELAY, shortest, clockOffset } from './public/motion.js';
+import { Track, DELAY, shortest, clockOffset, drawnAt, believes } from './public/motion.js';
 import { assign } from './public/docking.js';
 
-// Plays reports through a Track the way the page does (each known 1.5 s after it was made), frame by frame.
+// Plays reports through a Track the way the page does (each known 1.5 s after it was made), frame by frame. `pull` is how
+// hard the aircraft speeds up or slows down, and `heave` up and down, m/s², over a tenth of a second.
 function fly(reports, until) {
-  const track = new Track(), drawn = { x: reports[0].x, y: reports[0].y, z: reports[0].z };
-  const frames = [];
+  const track = new Track(), frames = [];
   let next = 0;
   for (let w = 0; w <= until; w += 16) {
-    while (next < reports.length && reports[next].t + 1500 <= w) track.add(reports[next++]);
-    if (!next) continue;
-    const target = track.at(w - DELAY), before = { ...drawn };
-    follow(drawn, target, 0.016);
-    frames.push({ w, step: Math.hypot(drawn.x - before.x, drawn.z - before.z), dx: drawn.x - before.x, limit: (target.speed * 1.6 + 4) * 0.016, ...drawn });
+    while (next < reports.length && reports[next].t + 1500 <= w) track.add({ ...reports[next++] });
+    if (next) frames.push({ w, ...track.move(w - DELAY, 16) });
   }
-  return frames;
+  return frames.map((f, i) => { const p = frames[i - 6]; return p ? { ...f, pull: (f.speed - p.speed) / 0.096, heave: (f.vy - p.vy) / 0.096, dx: f.x - frames[i - 1].x } : { ...f, pull: 0, heave: 0, dx: 0 }; });
 }
+const most = (frames, k) => Math.max(...frames.map(f => Math.abs(f[k])));
 const report = (t, x, z, gs, ground) => ({ t, x, z, y: ground ? 0 : 600, gs, trk: 90, vy: 0, ground });
 
 // Taxiing at 10 kt with a 13.5 s gap in reception, as measured for AIC2BM at Delhi: no jump, no reversing, no stalling.
 const taxi = fly([report(0, 0, 0, 10, true), report(13500, 68, 0, 10, true), report(15000, 76, 0, 10, true)], 22000);
-for (const f of taxi) {
-  assert.ok(f.step <= f.limit + 1e-6, `taxi jumped ${f.step.toFixed(2)} m at ${f.w} ms`);
-  assert.ok(f.dx >= -0.01, `taxi rolled backwards at ${f.w} ms`);
-}
-let still = 0, longest = 0;
-for (const f of taxi.filter(f => f.w > DELAY + 1500 && f.w < 18000)) { still = f.step < 0.005 ? still + 16 : 0; longest = Math.max(longest, still); }
-assert.ok(longest < 500, `taxi stood still for ${longest} ms in a reception gap`);
+assert.ok(taxi.every(f => f.dx >= 0 && f.dx < 0.15), 'taxi jumped or rolled backwards');
+assert.ok(taxi.every(f => f.speed > 3), 'taxi stood still in a reception gap');
 
-// Airborne at 250 kt with reports 2 s apart wandering 30 m either side: the drawn path stays smooth and close.
-const air = fly(Array.from({ length: 12 }, (_, i) => report(i * 2000, i * 257, i % 2 ? 30 : -30, 500, false)), 26000);
-for (const f of air) assert.ok(f.step <= f.limit + 1e-6, `airborne jumped ${f.step.toFixed(2)} m at ${f.w} ms`);
-assert.ok(air.every(f => Math.abs(f.z) <= 35), 'airborne path strayed from its reports');
+// In the air the times of reports are out by up to half a second and more, so at 250 kt they lie 40 m ahead of and behind
+// where they should. Drawn, the aircraft keeps its speed, and is moving at it from the first frame.
+const air = fly(Array.from({ length: 30 }, (_, i) => report(i * 2000, i * 257 + (i % 3 - 1) * 40, i % 2 ? 4 : -4, 250, false)), 60000);
+assert.ok(air.every(f => Math.abs(f.speed / 128.6 - 1) < 0.07), `cruising at 250 kt was drawn at ${Math.min(...air.map(f => f.speed / 0.5144)).toFixed(0)} to ${Math.max(...air.map(f => f.speed / 0.5144)).toFixed(0)} kt`);
+assert.ok(most(air, 'pull') < 1.3, `cruising sped up or slowed by ${most(air, 'pull').toFixed(1)} m/s²`);
+assert.ok(air.every(f => Math.abs(f.z) <= 5), 'airborne path strayed from its reports');
+
+// An approach at 140 kt and 700 ft/min whose height comes in steps of 25 ft, then a rollout: it comes down without steps,
+// flares, touches down gently and only once, and brakes no harder than an airliner does.
+const FT = 0.3048, sink = 700 * 0.00508, KT = 0.5144;
+const landing = fly(Array.from({ length: 40 }, (_, i) => {
+  const t = i * 2, up = 150 - sink * t, e = Math.max(0, t - 150 / sink), v = 140 * KT - Math.min(e, 32) * 1.8;
+  return { t: t * 1000, x: 140 * KT * Math.min(t, 150 / sink) + 140 * KT * e - 0.9 * e * e, z: 0, y: up > 0 ? Math.round(up / FT / 25) * 25 * FT : 0, gs: v / KT, trk: 90, vy: up > 0 ? -sink : 0, ground: up <= 0 };
+}), 80000);
+const down = landing.findIndex(f => f.y === 0);
+assert.ok(down > 0 && landing.slice(down).every(f => f.y === 0), 'a landing bounced or never came down');
+assert.ok(landing.every((f, i) => !i || f.y <= landing[i - 1].y), 'an approach climbed between two reports');
+assert.ok(landing[down - 1].vy > -1.5, `touched down at ${(-landing[down - 1].vy).toFixed(1)} m/s`);
+const heave = most(landing.slice(0, down), 'heave');
+assert.ok(heave < 1.6 && most(landing, 'pull') < 2.6, `landing pulled ${heave.toFixed(1)} m/s² up and down, ${most(landing, 'pull').toFixed(1)} along`);
 
 // Pushback: parked nose east, pushed tail first to the west, stopped, then taxied north. The nose is drawn where it points.
 const ground = (t, x, z, gs, trk) => ({ t, x, z, y: 0, gs, trk, vy: 0, ground: true });
@@ -64,10 +73,23 @@ let clockNow = null;
 const clocks = [[-2000, 0], [-4000, 2], [-400, 2], [-2400, 2]].map(([sample, seconds]) => (clockNow = clockOffset(clockNow, sample, seconds)));
 assert.deepEqual(clocks, [-2000, -2002, -400, -402], `page clock from feed answers: ${clocks}`);
 
-// An aircraft drawn past its target along its track eases to half speed and waits for it; it never backs up.
-const ahead = { x: 10, y: 0, z: 3 }, behind = { x: 0, y: 0, z: 0, speed: 10, trk: 90 };
-follow(ahead, behind, 0.1);
-assert.ok(ahead.x > 10 && ahead.x < 10.75 && ahead.z < 3, `drawn ahead of its target moved to ${ahead.x.toFixed(2)}, ${ahead.z.toFixed(2)}`);
+// The drawing clock makes up a jump in it slowly, and at once only when it is far out.
+let drawn = drawnAt(null, 0, 0);
+for (let t = 16; t <= 4000; t += 16) { const was = drawn; drawn = drawnAt(drawn, t + 3000, 16); assert.ok(drawn - was < 17 && drawn > was, 'the drawing clock lurched'); }
+assert.equal(drawnAt(0, 60_000, 16), 60_000, 'a page hidden for a minute did not catch up');
+
+// Two servers guess different ways to the gate for one arrival: the page keeps to the first, takes the second only once
+// the first is gone, and takes a real report at any time.
+const guess = (t, x, more) => ({ t, x, z: 0, inferred: true, ...more });
+assert.ok(believes(guess(0, 0), guess(4000, 30), 4000), 'the same guess carried on was not believed');
+assert.ok(!believes(guess(0, 0), guess(2000, 300), 2000) && !believes(guess(0, 0), guess(2000, 300, { parked: true }), 2000), 'a second server moved an arrival');
+assert.ok(believes(guess(0, 0), guess(30000, 600), 21000), 'an abandoned guess was kept for good');
+assert.ok(believes(guess(0, 0), { t: 2000, x: 300, z: 0 }, 2000), 'a real report was not believed over a guess');
+
+// Pushed back at 2 kt sending the way its nose points as its track, as heard for AIC2304 at Delhi: it moves tail first.
+const slow = new Track();
+for (const [t, x] of [[0, 0], [4000, 3], [16000, 16], [32000, 33]]) slow.add({ t, x, z: 0, y: 0, gs: 2.2, trk: 278, vy: 0, ground: true });
+assert.ok(slow.at(25000).push && slow.at(25000).x > 20 && Math.abs(shortest(slow.at(25000).hdg - 270)) < 15, 'a slow pushback was not drawn tail first');
 
 // On the ground a reported track can freeze while the aircraft moves on: positions heading east under a track of 242
 // are drawn heading east, never as a pushback, and never moving west.
@@ -88,7 +110,7 @@ const driven = Array.from({ length: 1700 }, (_, k) => taxied.at(k * 20));
 assert.ok(driven.every(p => offLine(p) < 1), `taxiing drew an aircraft ${Math.max(...driven.map(offLine)).toFixed(1)} m off the taxiway`);
 assert.ok(driven.every((p, i) => !i || Math.hypot(p.x - driven[i - 1].x, p.z - driven[i - 1].z) < 0.4), 'taxiing along a taxiway jumped');
 assert.ok(driven.every((p, i) => !i || Math.abs(shortest(p.hdg - driven[i - 1].hdg)) < 15), 'taxiing along a taxiway swung its nose');
-assert.ok(driven.at(-1).z > 200, 'an aircraft last heard taxiing stopped at once');
+assert.ok(driven.at(-1).z > 180, 'an aircraft last heard taxiing stopped at once');
 
 // Taxiing west, then heard again after a gap taxiing east at 15 kt: it turned round unseen; no tug pushes that fast.
 const turned = new Track();

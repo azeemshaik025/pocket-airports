@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { glowTexture, TONES } from './world.js';
 import { AIRLINES, model, doorsOf, outlineWidth, OUTLINE, GEAR, setNight as setModelNight } from './airliner.js';
-import { Track, follow, shortest, DELAY, clockOffset } from './motion.js';
+import { Track, believes, drawnAt, DELAY, clockOffset } from './motion.js';
 import { dimsOf } from './types.js';
 
 const DEG = Math.PI / 180;
@@ -65,7 +65,7 @@ function points(coords, colors, material) {
 }
 
 class Plane {
-  turn = 0; roll = 0; pitch = 0;
+  roll = 0; pitch = 0;
 
   constructor(fleet, d) {
     this.fleet = fleet;
@@ -102,35 +102,38 @@ class Plane {
     this.phase = Math.random() * 1.2;
     this.pushedAt = -Infinity;
     this.set(d);
-    const p = this.track.at(fleet.now() - DELAY);
-    this.pos = new THREE.Vector3(p.x, p.y, p.z);
-    this.hdg = this.lastHdg = p.hdg;
+    const { x, y, z, hdg } = this.track.at(fleet.at ?? fleet.now() - DELAY);
+    this.pos = new THREE.Vector3(x, y, z);
+    this.hdg = hdg;
     fleet.scene.add(this.group);
   }
 
   set(d) {
+    const now = performance.now();
+    if (this.d && !believes(this.d, d, now - this.saidAt)) return;
     // A parked aircraft heard somewhere else was never on the stand it was guessed to be on: move it, don't slide it.
-    if (this.d?.parked && !d.parked && Math.hypot(d.x - this.d.x, d.z - this.d.z) > 60) { this.track = new Track(this.fleet.graph); this.moved = true; }
+    if (this.d?.parked && !d.parked && Math.hypot(d.x - this.d.x, d.z - this.d.z) > 60) this.track = new Track(this.fleet.graph);
+    this.saidAt = now;
     this.d = d;
     this.el.textContent = nameOf(d);
     const y = d.ground ? this.fleet.groundY(d.x, d.z) : Math.max(0, (d.alt + (this.fleet.qnh - 1013.25) * 27.3 - this.fleet.fieldFt) * FT);
-    this.track.add({ t: d.t, x: d.x, y, z: d.z, gs: d.gs, trk: d.trk, vy: d.vr * 0.00508, ground: d.ground });
+    this.track.add({ t: d.t, x: d.x, y, z: d.z, gs: d.gs, trk: d.trk, vy: d.vr * 0.00508, ground: d.ground, inferred: d.inferred });
   }
 
   get parked() { return this.d.parked || (this.d.ground && this.d.gs < 1); }
 
-  tick(dt, at, t, scale, up) {
-    const p = this.track.at(at);
-    if (this.moved) { this.pos.set(p.x, p.y, p.z); this.hdg = p.hdg; this.moved = false; }
-    follow(this.pos, p, dt);
-    this.hdg += shortest(p.hdg - this.hdg) * (1 - Math.exp(-dt * 5));
-    this.turn += (shortest(p.hdg - this.lastHdg) / Math.max(dt, 1e-3) - this.turn) * (1 - Math.exp(-dt / 1.5));
-    this.lastHdg = p.hdg;
-    const air = !p.ground && this.pos.y > 3, k = 1 - Math.exp(-dt * 2);
+  tick(ms, at, t, scale, up) {
+    const p = this.track.move(at, ms), k = 1 - Math.exp(-ms / 1000);
+    this.pos.set(p.x, p.y, p.z);
+    this.hdg = p.hdg;
+    const air = !p.ground && this.pos.y > 3;
     // Layer 1 is drawn a second time over the clouds.
     if (air !== this.aloft) { this.aloft = air; this.group.traverse(o => o.layers[air ? 'enable' : 'disable'](1)); }
-    this.roll += ((air ? -clamp(this.turn * 8, -28, 28) * DEG : 0) - this.roll) * k;
-    this.pitch += ((air ? Math.atan2(this.d.vr * 0.00508, Math.max(p.speed, 60)) : 0) - this.pitch) * k;
+    // It banks as far as its turn at its speed takes, and flies nose up to its path, the more so the slower: 6° at 140 kt.
+    const bank = air ? clamp(Math.atan(p.speed * p.turn * DEG / 9.81), -0.5, 0.5) : 0;
+    const nose = air && this.tug ? Math.atan2(p.vy, Math.max(p.speed, 40)) + clamp(6 * (72 / p.speed) ** 2, 2, 8) * DEG : 0;
+    this.roll += (-bank - this.roll) * k;
+    this.pitch += (nose - this.pitch) * k;
     this.group.position.copy(this.pos);
     this.group.rotation.set(this.pitch, -this.hdg * DEG, this.roll, 'YXZ');
     this.group.scale.setScalar(this.parked ? Math.min(scale, 1.15) : scale);
@@ -143,7 +146,8 @@ class Plane {
     const sincePush = (at - this.pushedAt) / 1000;
     if (this.tug) {
       this.tug.visible = sincePush < TUG_STAYS + TUG_LEAVES && !(p.ground && !p.push && p.speed > 1);
-      this.tug.position.z = this.tugZ - Math.max(0, sincePush - TUG_STAYS) * 4;
+      const away = Math.max(0, sincePush - TUG_STAYS);
+      this.tug.position.z = this.tugZ - (away < 4 ? away * away / 2 : away * 4 - 8);
     }
     // Beacons go on at pushback, when the engines start, and stay on until the aircraft is parked again.
     const ph = (t / 1000 + this.phase) % 1.2;
@@ -193,13 +197,14 @@ export class Fleet {
 
   // `mpp` is metres per screen pixel. Far out, models grow up to 3.2 times so a narrowbody stays about 17 px long.
   // A label that would cover one already placed is left off: the selected aircraft's first, then those in the air.
-  tick(dt, mpp, camera) {
-    const at = this.now() - DELAY, t = performance.now();
+  tick(mpp, camera) {
+    const t = performance.now(), ms = t - (this.ticked ?? t), at = this.at = drawnAt(this.at, this.now() - DELAY, ms);
+    this.ticked = t;
     const scale = clamp(mpp / 2.2, 1, 3.2);
     outlineWidth.value = mpp * 0.9 / scale;
     const rank = p => (p.hex === this.selected ? 0 : p.d.ground ? 2 : 1), placed = [], v = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
     for (const p of [...this.planes.values()].sort((a, b) => rank(a) - rank(b))) {
-      p.tick(dt, at, t, scale, up);
+      p.tick(ms, at, t, scale, up);
       let show = p.hex === this.selected || (p.dims[3] !== 'vehicle' && mpp < (p.parked ? 1.2 : 12));
       if (show) {
         v.copy(p.group.position);

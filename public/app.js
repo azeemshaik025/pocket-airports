@@ -335,7 +335,7 @@ function frame() {
   camera.position.add(move.subVectors(controls.target, move));
 
   const span = VIEW / camera.zoom, mpp = span / innerHeight;
-  fleet.tick(dt, mpp, camera);
+  fleet.tick(mpp, camera);
   scenery.update(dt, [...fleet.planes.values()]);
   site.setZoom(mpp);
   traffic.tick(dt, mpp);

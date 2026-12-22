@@ -1,8 +1,7 @@
 // Keeps every airport's parked aircraft in one small file so they outlive a cold Vercel function. A write happens only
 // when they have changed, and at most once per `every` ms, also across an instance and the one that replaces it,
 // because the time of the last write travels in the file: hourly is at most 744 of the Hobby plan's 2,000 Blob uploads
-// a month, however many airports there are. Two instances warm at the same moment can each write hourly; at this
-// site's traffic Vercel runs one.
+// a month, however many airports there are. Two instances warm at the same moment can each write hourly.
 const listed = maps => JSON.stringify(Object.fromEntries(Object.entries(maps).map(([code, parked]) => [code, [...parked]])));
 
 export function keeper({ read, write, every = 3600_000 }) {
