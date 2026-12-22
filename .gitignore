@@ -1,0 +1,6 @@
+.DS_Store
+.vercel
+.claude/
+data/*/parked.json
+.env*
+node_modules

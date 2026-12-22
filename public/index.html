@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pocket Airports</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#17181b">
+<meta name="description" content="Delhi, Mumbai and Bengaluru airports in miniature, with the aircraft that are there right now.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Pocket Airports">
+<meta property="og:description" content="Delhi, Mumbai and Bengaluru airports in miniature, with the aircraft that are there right now.">
+<meta property="og:image" content="https://pocket-airports.vercel.app/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anek+Latin:wdth,wght@75..100,400..800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anek+Devanagari:wght@700&family=Anek+Kannada:wght@700&display=swap" rel="stylesheet">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js">
+<style>
+  :root {
+    --yellow: #ffc60b; --yellow-lit: #ffd84d; --black: #17181b; --board: #202226; --row: #2a2d32; --line: #3a3e45;
+    --text: #f7f5ef; --muted: #b3b6bc; --focus: #7cc4ff;
+    --face: "Anek Latin", "Anek Devanagari", "Anek Kannada", system-ui, sans-serif;
+    --shadow: 0 10px 30px rgb(10 14 24 / 0.32);
+    font: 500 14px/1.35 var(--face); color: var(--text); color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--black); }
+  [hidden] { display: none !important; }
+  #app, #app canvas { position: fixed; inset: 0; display: block; touch-action: none; }
+  a { color: inherit; text-underline-offset: 2px; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  .labels { position: fixed !important; inset: 0; pointer-events: none; }
+  .label {
+    padding: 3px 5px 1px; border-radius: 2px; background: rgb(23 24 27 / 0.86); color: var(--text);
+    font: 650 11px/1 var(--face); letter-spacing: 0.02em; white-space: nowrap;
+  }
+  .label.selected { background: var(--yellow); color: var(--black); font-size: 13px; }
+
+  /* A hanging terminal sign: a yellow plate over a black board. */
+  .sign { position: fixed; background: var(--black); border-radius: 6px; box-shadow: var(--shadow); overflow: hidden; }
+  .plate { background: var(--yellow); color: var(--black); }
+  #panel { top: 14px; left: 14px; width: 318px; max-height: calc(100% - 28px); display: flex; flex-direction: column; }
+  #panel > .plate { display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
+  .pictogram { flex: none; width: 34px; height: 34px; }
+  h1 { margin: 0; font-size: 21px; line-height: 1.05; font-weight: 800; }
+  h1 + p { margin: 0; font-size: 12.5px; font-weight: 600; line-height: 1.2; }
+  #clock { margin-left: auto; text-align: right; font-size: 21px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  #clock small { display: block; font-size: 12.5px; font-weight: 600; line-height: 1.2; }
+
+  #airports { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--line); gap: 1px; border-bottom: 1px solid var(--line); }
+  #airports a { padding: 8px 10px 6px; background: var(--black); text-decoration: none; line-height: 1.2; }
+  #airports a:hover { background: var(--row); }
+  #airports a:active { background: var(--line); }
+  #airports b { display: block; font-size: 17px; font-weight: 800; color: var(--yellow); }
+  #airports span { font-size: 13px; font-weight: 700; color: var(--muted); }
+  #airports a[aria-current] { background: var(--row); box-shadow: inset 0 3px var(--yellow); }
+  #airports a[aria-current] span { color: var(--text); }
+
+  #weather { margin: 0; padding: 9px 12px 7px; color: var(--muted); border-bottom: 1px solid var(--line); }
+  summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 8px; padding: 10px 12px 8px; font-weight: 700; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: ""; flex: none; width: 7px; height: 7px; margin-left: auto; border: solid var(--yellow); border-width: 0 2px 2px 0; transform: translateY(-3px) rotate(45deg); }
+  details[open] > summary::after { transform: translateY(1px) rotate(225deg); }
+  summary:hover { background: var(--row); }
+  summary small { font-size: 13px; font-weight: 500; color: var(--muted); }
+  #flights { display: flex; flex-direction: column; min-height: 0; }
+  #flights::details-content { display: flex; flex-direction: column; min-height: 0; }
+  #flights:not([open])::details-content { display: none; }
+  #search { flex: none; margin: 0 12px 8px; padding: 8px 10px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--board); color: inherit; font: inherit; font-size: 14px; }
+  #search::placeholder { color: var(--muted); opacity: 1; }
+  #search:hover { border-color: var(--muted); }
+  #board { list-style: none; margin: 0; padding: 0; max-height: 296px; overflow: auto; overscroll-behavior: contain; background: var(--board); }
+  #board li + li { border-top: 1px solid var(--black); }
+  #board button { display: grid; grid-template-columns: 80px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; width: 100%; padding: 8px 12px 6px; border: 0; background: none; text-align: left; line-height: 1.2; }
+  #board button:hover { background: var(--row); }
+  #board button:active { background: var(--line); }
+  #board button:focus-visible { outline-offset: -2px; }
+  #board button[aria-pressed="true"] { background: var(--yellow); color: var(--black); }
+  #board b { font-weight: 750; font-stretch: 88%; font-variant-numeric: tabular-nums; }
+  #board span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #board small { font-size: 13px; color: var(--yellow); }
+  #board button[aria-pressed="true"] small { color: inherit; }
+  #board p { margin: 0; padding: 10px 12px; color: var(--muted); }
+  #board, #more > div { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  #more { border-top: 1px solid var(--line); }
+  #more > div { padding: 0 12px 12px; color: var(--muted); max-height: 40vh; overflow: auto; }
+  #more p { margin: 0 0 8px; }
+  #more code { font: 12px/1.4 ui-monospace, monospace; word-break: break-word; }
+
+  #card { right: 14px; bottom: 14px; width: 318px; }
+  #card .plate { display: flex; align-items: center; justify-content: space-between; padding: 10px 8px 6px 14px; }
+  #card h2 { margin: 0; font-size: 27px; font-weight: 800; line-height: 1; }
+  #card .close { width: 34px; height: 34px; padding: 9px; border: 0; border-radius: 4px; background: none; }
+  #card .close:hover { background: var(--yellow-lit); }
+  #card .close:active { background: var(--black); color: var(--yellow); }
+  #card .body { padding: 12px 14px 14px; }
+  #card p { margin: 0; }
+  #c-route { display: flex; align-items: center; gap: 10px; margin-bottom: 8px !important; }
+  #c-route span { min-width: 0; font-size: 13px; line-height: 1.15; color: var(--muted); overflow-wrap: anywhere; }
+  #c-route b { display: block; font-size: 23px; font-weight: 800; line-height: 1; color: var(--yellow); white-space: nowrap; }
+  #c-route.legs { gap: 6px; }
+  #c-route.legs b { font-size: 17px; }
+  #c-route.legs i { min-width: 10px; }
+  #c-route i { flex: 1; min-width: 18px; height: 2px; background: var(--line); position: relative; }
+  #c-route i::after { content: ""; position: absolute; right: 1px; top: -3px; width: 6px; height: 6px; border: solid var(--muted); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+  #c-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; margin: 12px 0 14px; }
+  #c-facts dt { font-size: 12.5px; color: var(--muted); line-height: 1.2; }
+  #c-facts dd { margin: 0; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  #follow { width: 100%; padding: 9px 12px 7px; border: 0; border-radius: 4px; background: var(--row); font-weight: 700; }
+  #follow:hover { background: var(--line); }
+  #follow:active { background: var(--board); }
+  #follow:disabled { background: none; padding: 0; text-align: left; color: var(--muted); font-weight: 500; cursor: default; }
+  #follow[aria-pressed="true"] { background: var(--yellow); color: var(--black); }
+
+  #welcome { position: fixed; inset: 0; z-index: 5; display: grid; place-content: center; background: var(--black); transition: opacity 0.6s ease-out, visibility 0s 0.6s; }
+  #welcome .plate { display: flex; align-items: center; gap: 16px; padding: 14px 22px 14px 14px; border-radius: 6px; }
+  #welcome .pictogram { width: 64px; height: 64px; }
+  #welcome b { display: block; font-size: 34px; font-weight: 800; line-height: 1.1; }
+  #welcome span { font-size: 17px; font-weight: 600; }
+  #welcome.gone { opacity: 0; visibility: hidden; }
+
+  @media (max-width: 640px) {
+    #panel { top: 8px; left: 8px; right: 8px; width: auto; max-height: 62%; }
+    #panel > .plate { padding: 6px 10px; }
+    #airports { grid-template-columns: repeat(3, auto); }
+    #airports a { padding: 7px 10px 5px; display: flex; gap: 6px; align-items: baseline; }
+    #weather { padding: 7px 12px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #board { max-height: 34vh; }
+    #search { font-size: 16px; }
+    #card { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); width: auto; }
+    /* With an aircraft open, the sign keeps only its plate and airports so the map stays in view. */
+    body:has(#card:not([hidden])) #panel > :is(#weather, details) { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { #welcome { transition-duration: 0.15s, 0s; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<aside id="panel" class="sign" aria-label="Airport and flights">
+  <header class="plate">
+    <img class="pictogram" src="/favicon.svg" alt="">
+    <div><h1>Pocket Airports</h1><p id="name">Airports in miniature</p></div>
+    <time id="clock"></time>
+  </header>
+  <nav id="airports" aria-label="Airports"></nav>
+  <p id="weather">Reading the weather</p>
+  <details id="flights" open>
+    <summary>Flights <small id="counts">Connecting</small></summary>
+    <input id="search" type="search" placeholder="Flight, airline or city" aria-label="Find a flight, airline or city">
+    <ul id="board"></ul>
+  </details>
+  <details id="more">
+    <summary>About this model</summary>
+    <div>
+      <p id="about"></p>
+      <p>Every aircraft on the flight board is real, drawn where receivers heard it a few seconds ago; one marked estimated went quiet, and its way to a stand is a guess. The other aircraft at the gates are scenery, and so is the road traffic.</p>
+      <p id="hint"></p>
+      <div id="details"></div>
+      <p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors. Aircraft from <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>, weather from <a href="https://aviationweather.gov" target="_blank" rel="noopener">aviationweather.gov</a>, routes from <a href="https://github.com/vradarserver/standing-data" target="_blank" rel="noopener">VRS standing data</a>, airports from <a href="https://ourairports.com" target="_blank" rel="noopener">OurAirports</a>, icon from <a href="https://phosphoricons.com" target="_blank" rel="noopener">Phosphor</a> (MIT).</p>
+      <p>Inspired by <a href="https://tinysfo.com" target="_blank" rel="noopener">Tiny SFO</a> by Eliot Hertenstein.</p>
+    </div>
+  </details>
+</aside>
+
+<aside id="card" class="sign" aria-label="Selected aircraft" hidden>
+  <div class="plate">
+    <h2 id="c-title"></h2>
+    <button class="close" aria-label="Close"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M2 2l12 12M14 2 2 14"/></svg></button>
+  </div>
+  <div class="body">
+    <p id="c-route"></p>
+    <p id="c-sub"></p>
+    <dl id="c-facts"></dl>
+    <button id="follow" aria-pressed="false">Follow</button>
+  </div>
+</aside>
+
+<div id="welcome">
+  <div class="plate">
+    <img class="pictogram" src="/favicon.svg" alt="">
+    <div><b id="w-local">Pocket Airports</b><span id="w-name">Airports in miniature</span></div>
+  </div>
+</div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

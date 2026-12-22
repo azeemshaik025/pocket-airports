@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "outputDirectory": "public",
+  "regions": ["bom1"],
+  "functions": {
+    "api/state.js": { "includeFiles": "{data/airports.json,public/airports/*/airport.json,public/airports.js,public/types.js,public/stands.js}" }
+  },
+  "rewrites": [{ "source": "/:airport(del|bom|blr)", "destination": "/index.html" }],
+  "headers": [
+    { "source": "/airports/(.*)\\.webp", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
+  ]
+}

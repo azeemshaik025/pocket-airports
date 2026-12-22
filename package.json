@@ -1,0 +1,19 @@
+{
+  "name": "pocket-airports",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "bake": "node bake.mjs",
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "@vercel/blob": "2.9.0"
+  },
+  "overrides": {
+    "zod": "^4.6.6"
+  }
+}

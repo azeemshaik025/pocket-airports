@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pocket Airports painter</title>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<style>
+  body { margin: 0; background: #222; color: #eee; font: 13px system-ui, sans-serif; overflow: hidden; }
+  #status { position: fixed; left: 8px; top: 8px; padding: 6px 8px; background: rgba(0, 0, 0, 0.6); border-radius: 4px; z-index: 1; }
+  canvas { display: block; width: 100vw !important; height: 100vh !important; }
+</style>
+</head>
+<body>
+<div id="status">Building the scene…</div>
+<script type="module" src="paint.js"></script>
+</body>
+</html>
